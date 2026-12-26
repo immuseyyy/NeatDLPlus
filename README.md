@@ -1,7 +1,7 @@
 # Neat DL+ ⚡
 
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3-blue?style=flat-square)](https://developer.chrome.com/docs/extensions/mv3/intro/)
-[![Version](https://img.shields.io/badge/Version-2.0.0-emerald?style=flat-square)](https://github.com/chimdien/NeatDLPlus/releases)
+[![Version](https://img.shields.io/badge/Version-2.1.0-emerald?style=flat-square)](https://github.com/chimdien/NeatDLPlus/releases)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey?style=flat-square)](https://www.neatdownloadmanager.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
 
@@ -150,8 +150,20 @@ flowchart TD
 ## 🔒 Privacy & Permissions
 
 - **100% Local**: Neat DL+ does not collect telemetry, track browsing behavior, or send data to any external cloud server.
-- **Local Sync**: Settings are saved locally using `chrome.storage.sync` (automatically synced across your signed-in browser instances via Google Chrome sync).
+- **Local Sync**: Settings are saved locally using `chrome.storage.local` and are not synced across browser instances (v2.1.0 fork; older `storage.sync` settings are migrated once on first run).
 - **Open Source**: All background and content scripts are fully readable and inspectable.
+
+---
+
+## 🔧 immuseyyy fork 改动（v2.1.0）
+
+本仓库是 [chimdien/NeatDLPlus](https://github.com/chimdien/NeatDLPlus) 的 fork，基于 v2.0.0（commit 2024038）做了以下修改，详见 [CHANGELOG.md](CHANGELOG.md)：
+
+- 大小判断不了时默认留给浏览器，不误接管 NDM（手动右键下载不受限制）。
+- Min 阈值默认开启、默认 20 MB；修浏览器刚启动设置未加载完就误接管的问题。
+- 浏览器下载不再提前取消，真正交 NDM 时才取消，HEAD 失败等情况下载不会丢。
+- 设置改存本地，不再随账号同步（旧设置首次运行自动迁移）。
+- 媒体探测弹窗默认关闭。
 
 ---
 

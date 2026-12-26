@@ -1,5 +1,5 @@
 // ============================================================
-// Neat DL+ v2.0.0 — Enhanced NeatDownloadManager Extension
+// Neat DL+ v2.1.0 (immuseyyy fork) — Enhanced NeatDownloadManager Extension
 // ============================================================
 
 // --- Exclusion Manager ---
@@ -7,22 +7,52 @@ var ExclusionManager = (function() {
   var _websites = [];
   var _fileTypes = [];
   var _sizeLimits = {
-    minEnabled: false,
-    minValue: 5,
+    minEnabled: true,
+    minValue: 20,
     minUnit: 'MB',
     maxEnabled: false,
     maxValue: 500,
     maxUnit: 'MB'
   };
 
+  var _ready = false;
+  var _resolveReady;
+  var _readyPromise = new Promise(function(resolve) { _resolveReady = resolve; });
+
+  function _applySettings(data) {
+    _websites = data.excludedWebsites || [];
+    _fileTypes = data.excludedFileTypes || [];
+    if (data.sizeLimits) _sizeLimits = Object.assign({}, _sizeLimits, data.sizeLimits);
+  }
+
+  function _markReady() {
+    _ready = true;
+    _resolveReady();
+  }
+
   function init() {
-    chrome.storage.sync.get(['excludedWebsites', 'excludedFileTypes', 'sizeLimits'], function(data) {
-      _websites = data.excludedWebsites || [];
-      _fileTypes = data.excludedFileTypes || [];
-      if (data.sizeLimits) _sizeLimits = Object.assign({}, _sizeLimits, data.sizeLimits);
+    chrome.storage.local.get(['excludedWebsites', 'excludedFileTypes', 'sizeLimits'], function(data) {
+      var hasLocal = data.excludedWebsites !== undefined ||
+                     data.excludedFileTypes !== undefined ||
+                     data.sizeLimits !== undefined;
+      if (hasLocal) {
+        _applySettings(data);
+        _markReady();
+      } else {
+        // One-time migration: settings used to live in storage.sync.
+        chrome.storage.sync.get(['excludedWebsites', 'excludedFileTypes', 'sizeLimits'], function(old) {
+          _applySettings(old);
+          chrome.storage.local.set({
+            excludedWebsites: _websites,
+            excludedFileTypes: _fileTypes,
+            sizeLimits: _sizeLimits
+          });
+          _markReady();
+        });
+      }
     });
     chrome.storage.onChanged.addListener(function(changes, area) {
-      if (area === 'sync') {
+      if (area === 'local') {
         if (changes.excludedWebsites) _websites = changes.excludedWebsites.newValue || [];
         if (changes.excludedFileTypes) _fileTypes = changes.excludedFileTypes.newValue || [];
         if (changes.sizeLimits) _sizeLimits = Object.assign({}, _sizeLimits, changes.sizeLimits.newValue || {});
@@ -64,7 +94,7 @@ var ExclusionManager = (function() {
 
   async function getExcludedWebsites() {
     return new Promise(function(resolve) {
-      chrome.storage.sync.get(['excludedWebsites'], function(data) {
+      chrome.storage.local.get(['excludedWebsites'], function(data) {
         resolve(data.excludedWebsites || []);
       });
     });
@@ -76,7 +106,7 @@ var ExclusionManager = (function() {
     try { hostname = new URL(site).hostname; } catch(e) { hostname = site; }
     if (hostname && !list.includes(hostname)) {
       list.push(hostname);
-      await chrome.storage.sync.set({ excludedWebsites: list });
+      await chrome.storage.local.set({ excludedWebsites: list });
     }
     return list;
   }
@@ -84,13 +114,13 @@ var ExclusionManager = (function() {
   async function removeExcludedWebsite(site) {
     var list = await getExcludedWebsites();
     list = list.filter(function(s) { return s !== site; });
-    await chrome.storage.sync.set({ excludedWebsites: list });
+    await chrome.storage.local.set({ excludedWebsites: list });
     return list;
   }
 
   async function getExcludedFileTypes() {
     return new Promise(function(resolve) {
-      chrome.storage.sync.get(['excludedFileTypes'], function(data) {
+      chrome.storage.local.get(['excludedFileTypes'], function(data) {
         resolve(data.excludedFileTypes || []);
       });
     });
@@ -102,7 +132,7 @@ var ExclusionManager = (function() {
     if (!pattern.startsWith('*.')) pattern = '*.' + pattern.replace(/^\*?\.?/, '');
     if (!list.includes(pattern)) {
       list.push(pattern);
-      await chrome.storage.sync.set({ excludedFileTypes: list });
+      await chrome.storage.local.set({ excludedFileTypes: list });
     }
     return list;
   }
@@ -110,7 +140,7 @@ var ExclusionManager = (function() {
   async function removeExcludedFileType(pattern) {
     var list = await getExcludedFileTypes();
     list = list.filter(function(p) { return p !== pattern; });
-    await chrome.storage.sync.set({ excludedFileTypes: list });
+    await chrome.storage.local.set({ excludedFileTypes: list });
     return list;
   }
 
@@ -138,9 +168,17 @@ var ExclusionManager = (function() {
     return false;
   }
 
+  // Size unknown (no Content-Length etc.) while a minimum is set:
+  // leave the download to the browser instead of guessing.
+  function isSizeUnknownExcluded(sizeBytes) {
+    if (!_sizeLimits.minEnabled) return false;
+    var bytes = typeof sizeBytes === 'number' ? sizeBytes : parseInt(sizeBytes, 10);
+    return isNaN(bytes) || bytes <= 0;
+  }
+
   async function getSizeLimits() {
     return new Promise(function(resolve) {
-      chrome.storage.sync.get(['sizeLimits'], function(data) {
+      chrome.storage.local.get(['sizeLimits'], function(data) {
         resolve(data.sizeLimits || _sizeLimits);
       });
     });
@@ -148,7 +186,7 @@ var ExclusionManager = (function() {
 
   async function setSizeLimits(limits) {
     _sizeLimits = Object.assign({}, _sizeLimits, limits);
-    await chrome.storage.sync.set({ sizeLimits: _sizeLimits });
+    await chrome.storage.local.set({ sizeLimits: _sizeLimits });
     return _sizeLimits;
   }
 
@@ -160,6 +198,9 @@ var ExclusionManager = (function() {
     isWebsiteExcludedSync: isWebsiteExcludedSync,
     isFileTypeExcludedSync: isFileTypeExcludedSync,
     isFileSizeExcludedSync: isFileSizeExcludedSync,
+    isSizeUnknownExcluded: isSizeUnknownExcluded,
+    isReady: function() { return _ready; },
+    whenReady: function() { return _readyPromise; },
     getExcludedWebsites: getExcludedWebsites,
     addExcludedWebsite: addExcludedWebsite,
     removeExcludedWebsite: removeExcludedWebsite,
@@ -170,6 +211,19 @@ var ExclusionManager = (function() {
     setSizeLimits: setSizeLimits
   };
 })();
+
+// The browser download is no longer cancelled up front. It keeps running
+// until the file is really handed to NDM; only then is it cancelled here.
+// If we decide to leave it to the browser (too small, size unknown, HEAD
+// failed, settings not loaded yet), it simply continues untouched.
+function _ndlpCancelBrowserDownload(inst, url) {
+  if (inst.dlId != null && inst.dlUrl === url) {
+    chrome.downloads.cancel(inst.dlId);
+    chrome.downloads.erase({ id: inst.dlId });
+  }
+  inst.dlId = null;
+  inst.dlUrl = "";
+}
 
 // --- Original NeatDownloadManager code (modified for Neat DL+) ---
 var h=!1,q=RegExp("^bytes [0-9]+-[0-9]+/([0-9]+)$"),w="object xmlhttprequest media other main_frame sub_frame image".split(" "),z=["object","xmlhttprequest","media","other"],A=RegExp("://.+/([^/]+?(?:.([^./]+?))?)(?=[?#]|$)"),aa=[301,302,303,307,308],ba=RegExp("^(?:application/x-apple-diskimage|application/download|application/force-download|application/x-msdownload|binary/octet-stream)$","i"),B=RegExp("^(?:FLV|SWF|MP3|MP4|M4V|F4F|F4V|M4A|MPG|MPEG|MPEG4|MPE|AVI|WMV|WMA|WAV|WAVE|ASF|RM|RAM|OGG|OGV|OGM|OGA|MOV|MID|MIDI|3GP|3GPP|QT|WEBM|TS|MKV|AAC|MP2T|MPEGTS|RMVB|VTT|SRT)$",
@@ -185,13 +239,13 @@ async function R(a,b){var c=null,d={},e,f=b&&b["1"]||"GET";if(b&&(e=b.o))for(var
 function T(){this["1"]="GET";this["2"]="";this["3"]="";this["4"]="";this["5"]="";this["6"]="normal";this["7"]=0;this["8"]="";this["9"]="";this["10"]="";this.cookies=this["11"]="";this.postData=null}
 function U(){var a=this.constructor.prototype,b;for(b in a)this[b]=a[b].bind(this);this.H={};this.h={};this.m={};this.fa=1;this.u="";this.C=!1;chrome.contextMenus.removeAll();chrome.contextMenus.create({title:"Download with Neat DL+",id:"NDM_CtxMenu",contexts:["link","image"]});chrome.contextMenus.create({title:"Exclude this site from Neat DL+",id:"NeatDLP_ExcludeSite",contexts:["page","frame","link","image"]});this.j(chrome.contextMenus.onClicked,this.W);this.j(chrome.downloads.onCreated,this.X);this.j(chrome.runtime.onConnect,this.Z);this.j(chrome.webRequest.onBeforeRequest,this.T,{urls:["http://*/*","https://*/*","ftp://*/*"],
 types:w},["requestBody"]);this.j(chrome.webRequest.onBeforeSendHeaders,this.U,{urls:["https://*/*","http://*/*"],types:w},["requestHeaders"]);this.j(chrome.webRequest.onHeadersReceived,this.V,{urls:["<all_urls>"],types:w},["responseHeaders"]);this.j(chrome.webRequest.onCompleted,this.N,{urls:["<all_urls>"]});this.j(chrome.webRequest.onErrorOccurred,this.N,{urls:["<all_urls>"]});this.j(chrome.webNavigation.onHistoryStateUpdated,this.Y);chrome.action.onClicked.addListener(this.M);this.v=!1;chrome.action.setBadgeBackgroundColor({color:"#FF3333"});
-this.M();var c=this;this.F=!0;chrome.storage.local.get(["ShowMediaPanel"],function(d){-1==d.ShowMediaPanel&&(c.F=!1)});this.i=this.G=null;this.D=!1;this.L()}var V=U.prototype;V.M=function(){var a=(this.v=!this.v)?"":"Off";chrome.action.setTitle({title:this.v?"Neat DL+":"Neat DL+ is Off\r\nClick to toggle"});chrome.action.setBadgeText({text:a})};V.Y=function(a){var b=this.h[[a.tabId,a.frameId]];b&&b["2"]!=a.url&&(b.postMessage([11,a.url]),b["2"]=a.url)};
-V.X=function(a){h||!this.v?this.u="":this.u!=a.finalUrl&&this.u!=a.url?this.u="":(this.u="",chrome.downloads.cancel(a.id),chrome.downloads.erase({id:a.id}))};
-V.I=async function(a){var _iPageUrl=a.pageUrl||a["5"]||"";var _iFileName=a["3"]||"";if(!_iFileName&&a["2"]){try{_iFileName=new URL(a["2"]).pathname.split("/").pop()}catch(_e){}}var _iSize=a["7"]||0;if(ExclusionManager.isWebsiteExcludedSync(_iPageUrl)||ExclusionManager.isFileTypeExcludedSync(_iFileName)||(a["7"]&&ExclusionManager.isFileSizeExcludedSync(_iSize))){this.i=null;return}if(this.D){var b="1:"+a["1"]+"\r\n";b+="2:"+a["2"]+"\r\n";a["3"]&&(b+="3:"+a["3"]+"\r\n");b+="6:"+(a["6"]||"normal")+"\r\n";a["4"]&&(b+="4:"+a["4"]+"\r\n");if(a.pageUrl){var c=a.pageUrl,d="";c&&=c.trim();c&&(d=(new URL(c)).origin);b+="Origin: "+d+"\r\n"}if(a.pageUrl){if(c=a.pageUrl)d=c.lastIndexOf("#"),c=0>d||d<c.indexOf("?")?c:c.substr(0,d);b+="Referer: "+c+"\r\n"}a["5"]&&(b+="5:"+a["5"]+"\r\n");a.cookies&&(b+="Cookie: "+a.cookies+"\r\n");a["10"]&&(b+="Content-Type: "+a["10"]+
-"\r\n");a["11"]&&(b+="Content-Disposition: "+a["11"]+"\r\n");a["9"]&&(b+="9:"+a["9"]+"\r\n");for(var e in a)N(e.toLowerCase(),"x-")&&(b+=e+": "+a[e]+"\r\n");"POST"==a["1"]&&(a["7"]&&(b+="7:"+a["7"]+"\r\n"),a["8"]&&(b+="8:"+a["8"]+"\r\n"),b=a.postData?b+("__0NeatPostData9__:"+a.postData):b+"Content-Length: 0\r\n");if(!(118784<b.length))if(a["3"])this.G.send(b),this.i=null;else if("POST"==a["1"]||!this.C||a["7"]&&a["8"])"POST"!=a["1"]&&this.C&&(b+="8:"+a["8"]+"\r\n",b+="7:"+a["7"]+"\r\n"),this.G.send(b),
-this.i=null;else try{const f=await fetch(a["2"],{method:"HEAD",credentials:"include"});f.ok&&(a["8"]=a["8"]||f.headers.get("content-type")||"",a["7"]=a["7"]||f.headers.get("Content-Length")||0,b+="8:"+a["8"]+"\r\n",b+="7:"+a["7"]+"\r\n");if(a["7"]&&ExclusionManager.isFileSizeExcludedSync(parseInt(a["7"]))){this.i=null;return;}this.G.send(b),this.i=null}catch(f){}}else this.i=a,this.L()};V.L=function(){var a=new WebSocket("ws://127.0.0.1:10007/download","neatextension.v1");a.onopen=this.ea;a.onclose=this.ba;a.onmessage=this.da;a.onerror=this.ca;this.G=a};
-V.ea=function(){this.D=!0;this.i&&this.I(this.i)};V.ba=function(){this.D=!1;this.i=null};V.da=function(a){a=a.data;"waiting"==a?this.C=!0:"nowaiting"==a?this.C=!1:!P(a,"Version")&&N(a,"ShowPanelChrome")&&(a="1"==a.split("=")[1],a!=this.F&&(this.F=a,chrome.storage.local.set({ka:a?1:-1},function(){}),this.ga([13,a])))};V.ca=function(){this.D=!1;if(this.i){var a=this;chrome.tabs.query({currentWindow:!0,active:!0},function(b){b&&b.length&&(b=a.h[[b[0].id,0]])&&function(){try{b.postMessage([15])}catch(_e){}}()})}this.i=null};
-V.J=function(a){if(this.i){var b="";if(a&&0<a.length)for(var c=0;c<a.length;c++)b+=a[c].name+"="+a[c].value+(c<a.length-1?"; ":"");b=b.trim();this.i.cookies=b;this.I(this.i)}};V.W=function(a,b){if(a.menuItemId==="NeatDLP_ExcludeSite"){var _pUrl=a.pageUrl||(b&&b.url)||"";if(_pUrl){ExclusionManager.addExcludedWebsite(_pUrl)}return}var c=Q(a.linkUrl);!c||"ftp"!=c&&"http"!=c&&"https"!=c||"ftp"==c&&!G(a.linkUrl)||(c=new T,c["2"]=a.linkUrl||a.srcUrl,c.pageUrl=a.pageUrl,c["4"]=b&&b.title||"",b&&b.url&&(c["5"]=b.url),!c["5"]&&(c["5"]=a.pageUrl),this.i=c,chrome.cookies.getAll({url:c["2"]},this.J))};function W(a){this.h=a}var X=W.prototype;
+this.M();var c=this;this.F=!1;chrome.storage.local.get(["ShowMediaPanel"],function(d){1==d.ShowMediaPanel&&(c.F=!0)});this.i=this.G=null;this.D=!1;this.L()}var V=U.prototype;V.M=function(){var a=(this.v=!this.v)?"":"Off";chrome.action.setTitle({title:this.v?"Neat DL+":"Neat DL+ is Off\r\nClick to toggle"});chrome.action.setBadgeText({text:a})};V.Y=function(a){var b=this.h[[a.tabId,a.frameId]];b&&b["2"]!=a.url&&(b.postMessage([11,a.url]),b["2"]=a.url)};
+V.X=function(a){h||!this.v?this.u="":this.u!=a.finalUrl&&this.u!=a.url?this.u="":(this.dlId=a.id,this.dlUrl=this.u,this.u="")};
+V.I=async function(a){await ExclusionManager.whenReady();var _iPageUrl=a.pageUrl||a["5"]||"";var _iFileName=a["3"]||"";if(!_iFileName&&a["2"]){try{_iFileName=new URL(a["2"]).pathname.split("/").pop()}catch(_e){}}var _iSize=a["7"]||0;if(ExclusionManager.isWebsiteExcludedSync(_iPageUrl)||ExclusionManager.isFileTypeExcludedSync(_iFileName)||(a["7"]&&ExclusionManager.isFileSizeExcludedSync(_iSize))||(!a.manual&&"ftp"!=Q(a["2"])&&ExclusionManager.isSizeUnknownExcluded(_iSize))){this.i=null;return}if(this.D){var b="1:"+a["1"]+"\r\n";b+="2:"+a["2"]+"\r\n";a["3"]&&(b+="3:"+a["3"]+"\r\n");b+="6:"+(a["6"]||"normal")+"\r\n";a["4"]&&(b+="4:"+a["4"]+"\r\n");if(a.pageUrl){var c=a.pageUrl,d="";c&&=c.trim();c&&(d=(new URL(c)).origin);b+="Origin: "+d+"\r\n"}if(a.pageUrl){if(c=a.pageUrl)d=c.lastIndexOf("#"),c=0>d||d<c.indexOf("?")?c:c.substr(0,d);b+="Referer: "+c+"\r\n"}a["5"]&&(b+="5:"+a["5"]+"\r\n");a.cookies&&(b+="Cookie: "+a.cookies+"\r\n");a["10"]&&(b+="Content-Type: "+a["10"]+
+"\r\n");a["11"]&&(b+="Content-Disposition: "+a["11"]+"\r\n");a["9"]&&(b+="9:"+a["9"]+"\r\n");for(var e in a)N(e.toLowerCase(),"x-")&&(b+=e+": "+a[e]+"\r\n");"POST"==a["1"]&&(a["7"]&&(b+="7:"+a["7"]+"\r\n"),a["8"]&&(b+="8:"+a["8"]+"\r\n"),b=a.postData?b+("__0NeatPostData9__:"+a.postData):b+"Content-Length: 0\r\n");if(!(118784<b.length))if(a["3"])_ndlpCancelBrowserDownload(this,a["2"]),this.G.send(b),this.i=null;else if("POST"==a["1"]||!this.C||a["7"]&&a["8"])"POST"!=a["1"]&&this.C&&(b+="8:"+a["8"]+"\r\n",b+="7:"+a["7"]+"\r\n"),_ndlpCancelBrowserDownload(this,a["2"]),this.G.send(b),
+this.i=null;else try{const f=await fetch(a["2"],{method:"HEAD",credentials:"include"});f.ok&&(a["8"]=a["8"]||f.headers.get("content-type")||"",a["7"]=a["7"]||f.headers.get("Content-Length")||0,b+="8:"+a["8"]+"\r\n",b+="7:"+a["7"]+"\r\n");if((!a.manual&&!a["7"])||ExclusionManager.isFileSizeExcludedSync(parseInt(a["7"]))){this.i=null;return;}_ndlpCancelBrowserDownload(this,a["2"]),this.G.send(b),this.i=null}catch(f){this.i=null}}else this.i=a,this.L()};V.L=function(){var a=new WebSocket("ws://127.0.0.1:10007/download","neatextension.v1");a.onopen=this.ea;a.onclose=this.ba;a.onmessage=this.da;a.onerror=this.ca;this.G=a};
+V.ea=function(){this.D=!0;this.i&&this.I(this.i)};V.ba=function(){this.D=!1;this.i=null};V.da=function(a){a=a.data;"waiting"==a?this.C=!0:"nowaiting"==a?this.C=!1:!P(a,"Version")&&N(a,"ShowPanelChrome")&&(a="1"==a.split("=")[1],a!=this.F&&(this.F=a,chrome.storage.local.set({ShowMediaPanel:a?1:-1},function(){}),this.ga([13,a])))};V.ca=function(){this.D=!1;if(this.i){var a=this;chrome.tabs.query({currentWindow:!0,active:!0},function(b){b&&b.length&&(b=a.h[[b[0].id,0]])&&function(){try{b.postMessage([15])}catch(_e){}}()})}this.i=null};
+V.J=function(a){if(this.i){var b="";if(a&&0<a.length)for(var c=0;c<a.length;c++)b+=a[c].name+"="+a[c].value+(c<a.length-1?"; ":"");b=b.trim();this.i.cookies=b;this.I(this.i)}};V.W=function(a,b){if(a.menuItemId==="NeatDLP_ExcludeSite"){var _pUrl=a.pageUrl||(b&&b.url)||"";if(_pUrl){ExclusionManager.addExcludedWebsite(_pUrl)}return}var c=Q(a.linkUrl);!c||"ftp"!=c&&"http"!=c&&"https"!=c||"ftp"==c&&!G(a.linkUrl)||(c=new T,c.manual=1,c["2"]=a.linkUrl||a.srcUrl,c.pageUrl=a.pageUrl,c["4"]=b&&b.title||"",b&&b.url&&(c["5"]=b.url),!c["5"]&&(c["5"]=a.pageUrl),this.i=c,chrome.cookies.getAll({url:c["2"]},this.J))};function W(a){this.h=a}var X=W.prototype;
 X.j=function(a){var b="";if(!a)return b;if((a=a.split(","))&&a.length)for(var c=0;c<a.length;c++){var d=a[c].split("=");d&&2==d.length&&("BANDWIDTH"==d[0].toString().trim()&&(b+=parseInt(parseInt(d[1])/1024)+" Kbps "),"RESOLUTION"==d[0].toString().trim()&&(b+=d[1]+" "))}return b.trim()};
 X.i=function(a,b){var c=[],d=0,e="",f=this;b=b.split(/[\r\n]+/);if(0!=b.length&&"#EXTM3U"==b[0].trim()){for(var g=!1,m=!1,u=!1,n="",p=RegExp("^#(EXT[^\\s:]+)(?::(.*))"),r=1;r<b.length;r++){var k=b[r].trim();k&&("#"==k[0]?0==k.indexOf("#EXT")&&(k=p.exec(k))&&(g||(g="EXTINF"==k[1])&&(n=k[2]),m||(m="EXT-X-STREAM-INF"==k[1])&&(n=k[2]),u||="EXT-X-BYTERANGE"==k[1]):(g&&(d+=parseFloat(n),g=!1),m&&(c.push({2:(new URL(k,a["2"])).href,tags:n}),m=!1),u&&!e&&(e=(new URL(k,a["2"])).href)))}if(e){b="";d&&(60<d&&
 (b+=parseInt(d/60)+" min "),b+=parseInt(d%60)&&parseInt(d%60)+" sec");var l={6:"media",fEx:"ts",4:"TS File "+b,fDu:b};l=M(l,{1:a["1"],2:e,tabId:a.tabId,frameId:a.frameId,fS:a["7"],fileName:a.fileName});Y(a,l);"POST"==l["1"]&&S(a,l);setTimeout(function(){f.h.A(l)},2500)}else c.length?setTimeout(function(){for(var x=0;x<c.length;x++)f.h.A(M({tabId:a.tabId,frameId:a.frameId},{1:"GET",2:c[x]["2"],6:"hls",fEx:"ts",4:"TS File "+f.j(c[x].tags)}))},2500):0<d&&(b="",60<d&&(b+=parseInt(d/60)+" min "),b+=parseInt(d%
@@ -203,13 +257,13 @@ V.V=function(a){var b,c=a.requestId,d=this;if(b=this.m[c]){var e=a.url,f=a.type,
 -1<n&&(b.fileName=b.fileName.substr(0,n).trim())),b.fileName&&b.g&&(b.fileName+="."+b.g),!p&&b.g&&(p=ea(b.g)),n="main_frame"==b.type&&B.test(b.g)&&!C.test(b.g),r=["js","txt","dict"],r=-1<r.indexOf(b.g)||-1<r.indexOf(b.s),P(b.l.toLowerCase(),"manif")||P(b.l.toLowerCase(),"favicon.ico")||P(b.l.toLowerCase(),"pem.msg")||O(b.l.toLowerCase(),".wasm")||P(b.l.toLowerCase(),".json")||P(b.O.toLowerCase(),"json")||P(b.P.toLowerCase(),"json")||O(b.l.toLowerCase(),".dict")||!(n||"other"==b.type&&B.test(b.g)||
 (b.R||!g)&&da.test(b.g)||(b.R||"other"==b.type)&&(k&&!r||ba.test(p)||b.g&&!B.test(b.g)&&!ca.test(b.g)))){k="vtt"==b.g.toLowerCase()||"vtt"==b.s.toLowerCase()||"srt"==b.g.toLowerCase()||"srt"==b.s.toLowerCase();var H=null;"m3u8"==b.g.toLowerCase()||"m3u8"==b.s.toLowerCase()?H=new W(this):k||"POST"==b["1"]||P(e.toLowerCase(),"vimeo")||P(e.toLowerCase(),"youtube")||P(e.toLowerCase(),"google")||"txt"!=b.g.toLowerCase()&&"js"!=b.g.toLowerCase()||"xmlhttprequest"!=b.type||b["7"]&&307200<b["7"]||(H=new W(this));
 if(H)R({2:b["2"],S:function(t){H.i(M({},b),t)}},M({},b));else if(g&&"player.vimeo.com"==e&&N(f,"/video/")&&"application/json"==p)R({2:b["2"],S:function(t){var y=null;try{y=JSON.parse(t)}catch(D){}if(y){var I=y.request.files.progressive;I&&setTimeout(function(){for(var D=0;D<I.length;D++)d.A({1:"GET",2:I[D].url,6:"media",tabId:b.tabId,frameId:b.frameId,fEx:"mp4",4:"MP4 File "+I[D].quality})},2500)}}},b);else if((g||k)&&(B.test(b.g)||B.test(b.s))&&!C.test(b.g)&&(!b["7"]||512E3<b["7"]||k)&&!("ASF"==
-b.g&&256E4>=b["7"])&&"DCLK-AdSvr"!=L(b.B,"Server")){var J={2:b["2"],6:"media",1:b["1"],tabId:b.tabId,frameId:b.frameId,fEx:B.test(b.g)?b.g:b.s,7:b["7"],8:b["8"],fS:b["7"],fileName:b.fileName};if(!ExclusionManager.isFileSizeExcludedSync(b["7"])){"POST"==J["1"]&&S(b,J);Y(b,J);setTimeout(function(){d.A(J)},2E3)}}}else if(h||!this.v)this.u="";else{var _xPageUrl=(d.h[[b.tabId,0]]&&d.h[[b.tabId,0]]["2"])||"";if(ExclusionManager.isWebsiteExcludedSync(_xPageUrl)||ExclusionManager.isFileTypeExcludedSync(b.g||b.s||"")||ExclusionManager.isFileSizeExcludedSync(b["7"])){this.u=""}else{this.u=b["2"];g=d.h[[b.tabId,b.frameId]];p=d.h[[b.tabId,0]];var v=M(new T,{2:b["2"],1:b["1"],4:p&&p["4"]||g&&g["4"],5:p&&p["2"]||g&&g["2"],7:b["7"],8:b["8"],pageUrl:g&&g["2"]||b["2"]});chrome.tabs.query({active:!0,
+b.g&&256E4>=b["7"])&&"DCLK-AdSvr"!=L(b.B,"Server")){var J={2:b["2"],6:"media",1:b["1"],tabId:b.tabId,frameId:b.frameId,fEx:B.test(b.g)?b.g:b.s,7:b["7"],8:b["8"],fS:b["7"],fileName:b.fileName};if(!ExclusionManager.isFileSizeExcludedSync(b["7"])){"POST"==J["1"]&&S(b,J);Y(b,J);setTimeout(function(){d.A(J)},2E3)}}}else if(h||!this.v)this.u="";else{var _xPageUrl=(d.h[[b.tabId,0]]&&d.h[[b.tabId,0]]["2"])||"";if(ExclusionManager.isReady()&&(ExclusionManager.isWebsiteExcludedSync(_xPageUrl)||ExclusionManager.isFileTypeExcludedSync(b.g||b.s||"")||ExclusionManager.isFileSizeExcludedSync(b["7"])||ExclusionManager.isSizeUnknownExcluded(b["7"]))){this.u=""}else{this.u=b["2"];g=d.h[[b.tabId,b.frameId]];p=d.h[[b.tabId,0]];var v=M(new T,{2:b["2"],1:b["1"],4:p&&p["4"]||g&&g["4"],5:p&&p["2"]||g&&g["2"],7:b["7"],8:b["8"],pageUrl:g&&g["2"]||b["2"]});chrome.tabs.query({active:!0,
 currentWindow:!0},function(t){if(t&&t.length&&(b["2"]==t[0].pendingUrl||b["2"]==t[0].url)&&!v["5"]&&t[0].openerTabId){var y=d.h[[t[0].openerTabId,0]];v["5"]=y&&y["2"];v["4"]=y&&y["4"];B.test(b.g)&&(chrome.tabs.remove(t[0].id),v["6"]="media")}});"POST"==v["1"]&&S(b,v);Y(b,v);d.i=v;chrome.cookies.getAll({url:v["2"]},d.J)}}}delete this.m[c]}}}}};
 function S(a,b){var c=L(a.o,"Content-Type"),d=L(a.o,"Content-Disposition");a=fa(a.ja,c);if(!a||1>a.length)a=null;b.postData=a;c&&(b["10"]=c.trim());d&&(b["11"]=d.trim())}function Y(a,b){if(a.o)for(var c=0;c<a.o.length;c++)N(a.o[c].name.toLowerCase(),"x-")&&(b[a.o[c].name]=a.o[c].value)}V.U=function(a){if(!(0>a.tabId||0>a.frameId)){var b=this.m[a.requestId];b&&(b.o=a.requestHeaders)}};
 V.T=function(a){if(!(0>a.tabId||0>a.frameId))if("ftp"==Q(a.url)){if(G(a.url)&&!h){var b=new T,c=this.h[[a.tabId,0]];c&&c["2"]&&(b["5"]=c["2"],b.pageUrl=c["2"]);c&&c["4"]&&(b["4"]=c["4"]);b["2"]=a.url;this.I(b)}}else b=a.requestId,c=this.m[b]||{id:b,2:a.url,tabId:a.tabId,frameId:a.frameId},"POST"==a.method.toUpperCase()&&(c.ja=a.requestBody),this.m[b]=c};
 function Z(a,b){if(!a)return null;b=b.toLowerCase();a=a.split(";");a.shift();for(var c=0;c<a.length;c++){var d=a[c],e=d.indexOf("=");if(0<e){var f=d.substr(0,e).trim().toLowerCase(),g="*"==f[f.length-1];g&&(f=f.substr(0,f.length-1).trimRight());if(f==b)return a=d.substr(e+1).trim(),c=a.length-1,'"'==a[0]&&'"'==a[c]&&(a=a.substring(1,c)),g&&(a=a.split("'",3).pop()),unescape(a)}else if(0>e&&d.trim().toLowerCase()==b)return""}return null}V.j=function(a){a.addListener.apply(a,Array.prototype.slice.call(arguments).slice(1))};
 V.Z=function(a){var b=a.sender.tab;if(b&&0<=b.id){var c=a.sender.frameId,d=a.id||this.fa++,e=b.id;a.id=d;a["4"]=b.title;a.tabId=e;a.frameId=c;a.ia=0==c;a["2"]=a.sender.url||a.ia&&b.url||null;a.onMessage.addListener(this.aa.bind(this,a));a.onDisconnect.addListener(this.$.bind(this,a));this.H[d]=a;this.h[[e,c]]=a;a.postMessage([3,a.id]);a.postMessage([13,this.F]);a.sender=null}};
-V.aa=function(a,b){switch(b[0]){case 2:var c=b[2],d=b[3];(a=this.H[b[1]])&&c&&(a["2"]=c);a&&d&&(a["4"]=d);break;case 4:h=b[1];break;case 6:c=b[1];a=(a=a.tabId)&&this.h[[a,0]];var e=new T;e["1"]=c["1"]||"GET";e["2"]=c["2"];c["3"]&&(e["3"]=c["3"]);e.pageUrl=b[2];e["4"]=b[3]||a&&a["4"]||"";e["5"]=a&&a["2"]||e.pageUrl;e["9"]=b[4];c["7"]&&(e["7"]=c["7"]);c["8"]&&(e["8"]=c["8"]);e["6"]=c["6"]||"media";!c.fEx||"vtt"!=c.fEx.toLowerCase()&&"srt"!=c.fEx.toLowerCase()||(e["6"]="normal");c.postData&&(e.postData=
+V.aa=function(a,b){switch(b[0]){case 2:var c=b[2],d=b[3];(a=this.H[b[1]])&&c&&(a["2"]=c);a&&d&&(a["4"]=d);break;case 4:h=b[1];break;case 6:c=b[1];a=(a=a.tabId)&&this.h[[a,0]];var e=new T;e.manual=1;e["1"]=c["1"]||"GET";e["2"]=c["2"];c["3"]&&(e["3"]=c["3"]);e.pageUrl=b[2];e["4"]=b[3]||a&&a["4"]||"";e["5"]=a&&a["2"]||e.pageUrl;e["9"]=b[4];c["7"]&&(e["7"]=c["7"]);c["8"]&&(e["8"]=c["8"]);e["6"]=c["6"]||"media";!c.fEx||"vtt"!=c.fEx.toLowerCase()&&"srt"!=c.fEx.toLowerCase()||(e["6"]="normal");c.postData&&(e.postData=
 c.postData);c["10"]&&(e["10"]=c["10"]);c["11"]&&(e["11"]=c["11"]);for(d in c)N(d.toLowerCase(),"x-")&&(e[d]=c[d]);this.i=e;chrome.cookies.getAll({url:e["2"]},this.J)}};V.$=function(a){try{void chrome.runtime.lastError}catch(_e){}for(var b in this.h)this.h[b]==a&&delete this.h[b];delete this.H[a.id]};V.la=function(a,b){var c=this.h;a=a.toString()+",";for(var d in c)N(d,a)&&function(){try{c[d].postMessage(b)}catch(_e){}}()};V.ga=function(a){var b=this.h,c;for(c in b)try{b[c].postMessage(a)}catch(_e){}};var _neatInstance=new U;
 
 // --- Neat DL+ Message Handler (for popup & options page) ---

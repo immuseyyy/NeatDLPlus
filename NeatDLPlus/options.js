@@ -58,8 +58,8 @@
   let excludedWebsites = [];
   let excludedFileTypes = [];
   let sizeLimits = {
-    minEnabled: false,
-    minValue: 5,
+    minEnabled: true,
+    minValue: 20,
     minUnit: 'MB',
     maxEnabled: false,
     maxValue: 500,
@@ -195,22 +195,22 @@
 
   // ===== Storage Operations =====
   function saveWebsites() {
-    chrome.storage.sync.set({ excludedWebsites });
+    chrome.storage.local.set({ excludedWebsites });
   }
 
   function saveFileTypes() {
-    chrome.storage.sync.set({ excludedFileTypes });
+    chrome.storage.local.set({ excludedFileTypes });
   }
 
   function saveSizeLimitsStorage(callback) {
-    chrome.storage.sync.set({ sizeLimits }, () => {
+    chrome.storage.local.set({ sizeLimits }, () => {
       if (callback) callback();
       updateSummaryStats();
     });
   }
 
   function loadAll() {
-    chrome.storage.sync.get(['excludedWebsites', 'excludedFileTypes', 'sizeLimits'], (result) => {
+    const apply = (result) => {
       excludedWebsites = result.excludedWebsites || [];
       excludedFileTypes = result.excludedFileTypes || [];
       if (result.sizeLimits) {
@@ -220,6 +220,24 @@
       renderFileTypes();
       renderSizeLimits();
       updateSummaryStats();
+    };
+    chrome.storage.local.get(['excludedWebsites', 'excludedFileTypes', 'sizeLimits'], (result) => {
+      const hasLocal = result.excludedWebsites !== undefined ||
+                       result.excludedFileTypes !== undefined ||
+                       result.sizeLimits !== undefined;
+      if (hasLocal) {
+        apply(result);
+      } else {
+        // One-time migration from the old storage.sync settings.
+        chrome.storage.sync.get(['excludedWebsites', 'excludedFileTypes', 'sizeLimits'], (old) => {
+          apply(old);
+          chrome.storage.local.set({
+            excludedWebsites,
+            excludedFileTypes,
+            sizeLimits,
+          });
+        });
+      }
     });
   }
 
@@ -450,10 +468,10 @@
   }
 
   function exportConfig() {
-    chrome.storage.sync.get(['excludedWebsites', 'excludedFileTypes', 'sizeLimits'], (data) => {
+    chrome.storage.local.get(['excludedWebsites', 'excludedFileTypes', 'sizeLimits'], (data) => {
       const exportData = {
         app: 'Neat DL+',
-        version: '2.0.0',
+        version: '2.1.0',
         exportedAt: new Date().toISOString(),
         excludedWebsites: data.excludedWebsites || [],
         excludedFileTypes: data.excludedFileTypes || [],
@@ -523,7 +541,7 @@
           };
         }
 
-        chrome.storage.sync.set(updates, () => {
+        chrome.storage.local.set(updates, () => {
           loadAll();
           showBackupNotification(
             `Import successful! Restored ${siteCount} websites, ${typeCount} file types, and size limits.`,

@@ -1,7 +1,7 @@
 # Neat DL+ ⚡
 
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3-blue?style=flat-square)](https://developer.chrome.com/docs/extensions/mv3/intro/)
-[![Version](https://img.shields.io/badge/Version-2.0.0-emerald?style=flat-square)](https://github.com/)
+[![Version](https://img.shields.io/badge/Version-2.1.0-emerald?style=flat-square)](https://github.com/)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey?style=flat-square)](https://www.neatdownloadmanager.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
 
